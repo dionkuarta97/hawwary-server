@@ -13,6 +13,7 @@ class AddtionalFeesController extends Controller
     {
         $request->validate([
             'name' => 'required',
+            'type' => 'required|in:dokter,dental,klinik',
             'percentage' => 'required|numeric|min:0|max:100',
         ]);
 
@@ -26,6 +27,7 @@ class AddtionalFeesController extends Controller
 
         $addtionalFees = AddtionalFees::create([
             'name' => $request->name,
+            'type' => $request->type,
             'percentage' => $request->percentage,
         ]);
         return $this->successResponse($addtionalFees, 'Addtional Fees berhasil dibuat', 201);
@@ -59,12 +61,14 @@ class AddtionalFeesController extends Controller
             return $this->errorResponse('Addtional Fees tidak aktif', 401);
         }
 
+        $request->validate([
+            'name' => 'sometimes|required',
+            'type' => 'sometimes|required|in:dokter,dental,klinik',
+            'percentage' => 'sometimes|numeric|min:0|max:100',
+        ]);
+
         // Validasi persentase jika ada
         if ($request->has('percentage')) {
-            $request->validate([
-                'percentage' => 'numeric|min:0|max:100',
-            ]);
-
             // Hitung total persentase yang sudah ada (tidak termasuk yang dihapus dan record yang sedang diupdate)
             $totalPercentage = AddtionalFees::whereNull('deleted_at')
                 ->where('id', '!=', $id)
@@ -78,6 +82,9 @@ class AddtionalFeesController extends Controller
 
         if ($request->has('name')) {
             $addtionalFees->name = $request->name;
+        }
+        if ($request->has('type')) {
+            $addtionalFees->type = $request->type;
         }
         if ($request->has('percentage')) {
             $addtionalFees->percentage = $request->percentage;

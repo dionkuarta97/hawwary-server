@@ -59,9 +59,9 @@ class FeeDistribution extends Model
         $type = strtolower(str_replace(['-', '_', ' '], '', $this->recipient_type));
 
         // Map recipient_type ke relasi yang sesuai
-        if (in_array($type, ['docter', 'dokter'])) {
+        if (in_array($type, ['docter', 'dokter'], true)) {
             return $this->docter;
-        } elseif ($type === 'dental') {
+        } elseif (in_array($type, ['dental', 'dantel'], true)) {
             return $this->dantel;
         }
 

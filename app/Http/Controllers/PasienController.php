@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use App\Traits\ApiResponse;
 use App\Models\Pasien;
+use App\Models\Tranksaksi;
 
 class PasienController extends Controller
 {
@@ -133,6 +134,79 @@ class PasienController extends Controller
         return $this->successResponse([
             'no_rm' => $newNoRm
         ], 'Nomor RM berhasil diambil', 200);
+    }
+
+    /**
+     * Riwayat rekam layanan pasien dari data transaksi existing (tanpa ubah schema).
+     */
+    public function getPasienRiwayat($id)
+    {
+        $pasien = Pasien::whereNull('deleted_at')->find($id);
+        if (!$pasien) {
+            return $this->errorResponse('Pasien tidak ditemukan', 404);
+        }
+
+        $transaksis = Tranksaksi::where('pasien_id', $pasien->id)
+            ->whereNull('deleted_at')
+            ->with([
+                'docter:id,name',
+                'dantel:id,name',
+                'operational:id,transaksi_id,name,amount,status',
+            ])
+            ->orderBy('created_at', 'desc')
+            ->get();
+
+        $sukses = $transaksis->where('status', 'sukses');
+
+        $riwayat = $transaksis->map(function ($item) {
+            return [
+                'id' => $item->id,
+                'tanggal' => optional($item->created_at)->format('Y-m-d H:i:s'),
+                'status' => $item->status,
+                'description' => $item->description,
+                'total_amount' => (float) $item->total_amount,
+                'net_amount' => (float) $item->net_amount,
+                'dokter' => $item->docter ? [
+                    'id' => $item->docter->id,
+                    'name' => $item->docter->name,
+                ] : null,
+                'dantel' => $item->dantel ? [
+                    'id' => $item->dantel->id,
+                    'name' => $item->dantel->name,
+                ] : null,
+                'modal' => $item->operational ? [
+                    'id' => $item->operational->id,
+                    'name' => $item->operational->name,
+                    'amount' => (float) $item->operational->amount,
+                    'status' => $item->operational->status,
+                ] : null,
+            ];
+        })->values();
+
+        return $this->successResponse([
+            'pasien' => [
+                'id' => $pasien->id,
+                'no_rm' => $pasien->no_rm,
+                'nama' => $pasien->nama,
+                'domisili' => $pasien->domisili,
+                'tanggal_lahir' => $pasien->tanggal_lahir,
+                'no_hp' => $pasien->no_hp,
+                'jenis_kelamin' => $pasien->jenis_kelamin,
+                'nik' => $pasien->nik,
+                'created_at' => optional($pasien->created_at)->format('Y-m-d H:i:s'),
+            ],
+            'summary' => [
+                'total_kunjungan' => $transaksis->count(),
+                'total_sukses' => $sukses->count(),
+                'total_pending' => $transaksis->where('status', 'pending')->count(),
+                'total_gagal' => $transaksis->where('status', 'gagal')->count(),
+                'total_pendapatan' => (float) $sukses->sum('total_amount'),
+                'kunjungan_terakhir' => optional($transaksis->first())->created_at
+                    ? $transaksis->first()->created_at->format('Y-m-d H:i:s')
+                    : null,
+            ],
+            'riwayat' => $riwayat,
+        ], 'Riwayat layanan pasien berhasil diambil', 200);
     }
 
     public function getPasienForOwner(Request $request)

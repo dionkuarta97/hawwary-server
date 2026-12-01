@@ -275,37 +275,8 @@ class TranksaksiController extends Controller
                 $transaksi->operational()->update(['status' => 'failed']);
             }
             if ($request->status == 'sukses') {
-                // Update status operational menjadi success
                 $transaksi->operational()->update(['status' => 'success']);
-                $additionalFees = AddtionalFees::whereNull('deleted_at')->get();
-                $feeDistributions = [];
-
-                foreach ($additionalFees as $additionalFee) {
-                    $calculatedAmount = ($transaksi->net_amount * $additionalFee->percentage) / 100;
-
-                    $recipientType = strtolower(str_replace([' ', ',', '.'], ['-', '', ''], $additionalFee->name));
-
-                    // Tentukan recipient_id berdasarkan type dari additional_fee
-                    $recipientId = null;
-                    $feeName = strtolower($additionalFee->name); // Normalisasi ke lowercase untuk perbandingan
-
-                    if ($feeName === 'docter' || $feeName === 'dokter') {
-                        $recipientId = $transaksi->docter_id;
-                    } elseif ($feeName === 'dental') {
-                        $recipientId = $transaksi->dantel_id;
-                    }
-
-                    $feeDistribution = FeeDistribution::create([
-                        'transaksi_id' => $transaksi->id,
-                        'additional_fee_id' => $additionalFee->id,
-                        'recipient_type' => $recipientType,
-                        'recipient_id' => $recipientId,
-                        'percentage' => $additionalFee->percentage,
-                        'amount' => $calculatedAmount,
-                    ]);
-
-                    $feeDistributions[] = $feeDistribution;
-                }
+                $feeDistributions = $this->regenerateFeeDistributions($transaksi);
             }
             DB::commit();
         } catch (\Exception $e) {
@@ -366,37 +337,9 @@ class TranksaksiController extends Controller
                 }
             }
             if ($request->status == 'sukses') {
-                // Update status operational menjadi success
                 $transaksi->operational()->update(['status' => 'success']);
-                $additionalFees = AddtionalFees::whereNull('deleted_at')->get();
-                $feeDistributions = [];
-
-                foreach ($additionalFees as $additionalFee) {
-                    $calculatedAmount = ($transaksi->net_amount * $additionalFee->percentage) / 100;
-
-                    $recipientType = strtolower(str_replace([' ', ',', '.'], ['-', '', ''], $additionalFee->name));
-
-                    // Tentukan recipient_id berdasarkan type dari additional_fee
-                    $recipientId = null;
-                    $feeName = strtolower($additionalFee->name); // Normalisasi ke lowercase untuk perbandingan
-
-                    if ($feeName === 'docter' || $feeName === 'dokter') {
-                        $recipientId = $transaksi->docter_id;
-                    } elseif ($feeName === 'dental') {
-                        $recipientId = $transaksi->dantel_id;
-                    }
-
-                    $feeDistribution = FeeDistribution::create([
-                        'transaksi_id' => $transaksi->id,
-                        'additional_fee_id' => $additionalFee->id,
-                        'recipient_type' => $recipientType,
-                        'recipient_id' => $recipientId,
-                        'percentage' => $additionalFee->percentage,
-                        'amount' => $calculatedAmount,
-                    ]);
-
-                    $feeDistributions[] = $feeDistribution;
-                }
+                // Hapus fee lama dulu agar tidak duplikat saat status diubah ke sukses berulang
+                $feeDistributions = $this->regenerateFeeDistributions($transaksi);
             }
             DB::commit();
         } catch (\Exception $e) {
@@ -404,6 +347,71 @@ class TranksaksiController extends Controller
             return $this->errorResponse($e->getMessage(), 400);
         }
         return $this->successResponse(['transaksi' => $transaksi, 'feeDistributions' => $feeDistributions ?? []], 'Status transaksi berhasil diubah', 200);
+    }
+
+    /**
+     * Hapus fee distribution lama lalu generate ulang dari pembagian otomatis.
+     * Mapping recipient memakai field type (fallback ke name untuk data lama).
+     */
+    private function regenerateFeeDistributions(Tranksaksi $transaksi): array
+    {
+        FeeDistribution::where('transaksi_id', $transaksi->id)->delete();
+
+        $additionalFees = AddtionalFees::whereNull('deleted_at')->get();
+        $feeDistributions = [];
+
+        foreach ($additionalFees as $additionalFee) {
+            $calculatedAmount = round(($transaksi->net_amount * $additionalFee->percentage) / 100, 0);
+            $recipient = $this->resolveFeeRecipient($additionalFee, $transaksi);
+
+            $feeDistributions[] = FeeDistribution::create([
+                'transaksi_id' => $transaksi->id,
+                'additional_fee_id' => $additionalFee->id,
+                'recipient_type' => $recipient['recipient_type'],
+                'recipient_id' => $recipient['recipient_id'],
+                'percentage' => $additionalFee->percentage,
+                'amount' => $calculatedAmount,
+            ]);
+        }
+
+        return $feeDistributions;
+    }
+
+    private function resolveFeeRecipient(AddtionalFees $additionalFee, Tranksaksi $transaksi): array
+    {
+        $rawType = $additionalFee->type ?: $additionalFee->name;
+        $normalized = strtolower(trim((string) $rawType));
+        $normalized = str_replace(['-', '_', ' ', '.', ','], '', $normalized);
+
+        if (in_array($normalized, ['dokter', 'docter'], true)) {
+            return [
+                'recipient_type' => 'dokter',
+                'recipient_id' => $transaksi->docter_id,
+            ];
+        }
+
+        if (in_array($normalized, ['dental', 'dantel'], true)) {
+            return [
+                'recipient_type' => 'dental',
+                'recipient_id' => $transaksi->dantel_id,
+            ];
+        }
+
+        if (in_array($normalized, ['klinik', 'clinic'], true)) {
+            return [
+                'recipient_type' => 'klinik',
+                'recipient_id' => null,
+            ];
+        }
+
+        $fallbackType = $additionalFee->type
+            ? strtolower(trim((string) $additionalFee->type))
+            : strtolower(str_replace([' ', ',', '.'], ['-', '', ''], (string) $additionalFee->name));
+
+        return [
+            'recipient_type' => $fallbackType,
+            'recipient_id' => null,
+        ];
     }
 
     public function deleteTransaksiForOwner($id)

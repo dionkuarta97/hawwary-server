@@ -64,7 +64,7 @@ class StatisticController extends Controller
         ]);
 
         $type = $request->type;
-        $periods = $this->getPeriods($type);
+        $periods = $this->getTrendPeriods($type);
         $granularity = $this->getTrendGranularity($type);
 
         $currentSeries = $this->buildTrendSeries(
@@ -99,15 +99,55 @@ class StatisticController extends Controller
         ], 'Data tren statistik berhasil diambil', 200);
     }
 
+    /**
+     * Trend periods:
+     * - today  => minggu ini (Senin-Minggu) vs minggu lalu
+     * - month  => bulan ini vs bulan lalu (dipecah per minggu)
+     * - year   => tahun ini vs tahun lalu (dipecah per bulan)
+     */
+    private function getTrendPeriods($type)
+    {
+        $now = Carbon::now();
+
+        switch ($type) {
+            case 'today':
+                return [
+                    'current_start' => $now->copy()->startOfWeek(Carbon::MONDAY)->startOfDay(),
+                    'current_end' => $now->copy()->endOfWeek(Carbon::SUNDAY)->endOfDay(),
+                    'previous_start' => $now->copy()->subWeek()->startOfWeek(Carbon::MONDAY)->startOfDay(),
+                    'previous_end' => $now->copy()->subWeek()->endOfWeek(Carbon::SUNDAY)->endOfDay(),
+                ];
+
+            case 'month':
+                return [
+                    'current_start' => $now->copy()->startOfMonth()->startOfDay(),
+                    'current_end' => $now->copy()->endOfMonth()->endOfDay(),
+                    'previous_start' => $now->copy()->subMonth()->startOfMonth()->startOfDay(),
+                    'previous_end' => $now->copy()->subMonth()->endOfMonth()->endOfDay(),
+                ];
+
+            case 'year':
+                return [
+                    'current_start' => $now->copy()->startOfYear()->startOfDay(),
+                    'current_end' => $now->copy()->endOfYear()->endOfDay(),
+                    'previous_start' => $now->copy()->subYear()->startOfYear()->startOfDay(),
+                    'previous_end' => $now->copy()->subYear()->endOfYear()->endOfDay(),
+                ];
+
+            default:
+                return [];
+        }
+    }
+
     private function getTrendGranularity($type)
     {
         switch ($type) {
             case 'today':
-                return 'hour';
+                return 'day'; // Senin - Minggu
             case 'month':
-                return 'day';
+                return 'week'; // Minggu ke-1..n di bulan
             case 'year':
-                return 'month';
+                return 'month'; // Jan - Des
             default:
                 return 'day';
         }
@@ -146,14 +186,18 @@ class StatisticController extends Controller
     {
         $buckets = [];
         $cursor = $startDate->copy();
+        $dayNames = ['Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
+        $monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
 
-        if ($granularity === 'hour') {
-            while ($cursor->lte($endDate)) {
+        if ($granularity === 'week') {
+            // Pecah bulan jadi minggu kalender: tgl 1-7, 8-14, 15-21, 22-28, 29-akhir
+            $totalWeeks = (int) ceil($endDate->day / 7);
+
+            for ($week = 1; $week <= $totalWeeks; $week++) {
                 $buckets[] = [
-                    'key' => $cursor->format('Y-m-d H'),
-                    'label' => $cursor->format('H:00'),
+                    'key' => (string) $week,
+                    'label' => 'Minggu ' . $week,
                 ];
-                $cursor->addHour();
             }
             return $buckets;
         }
@@ -162,17 +206,19 @@ class StatisticController extends Controller
             while ($cursor->lte($endDate)) {
                 $buckets[] = [
                     'key' => $cursor->format('Y-m'),
-                    'label' => $cursor->translatedFormat('M'),
+                    'label' => $monthNames[$cursor->month - 1],
                 ];
                 $cursor->addMonth();
             }
             return $buckets;
         }
 
+        // day: Senin - Minggu (atau rentang harian dalam periode)
         while ($cursor->lte($endDate)) {
+            $isoDay = $cursor->dayOfWeekIso; // 1=Senin ... 7=Minggu
             $buckets[] = [
                 'key' => $cursor->format('Y-m-d'),
-                'label' => $cursor->format('d'),
+                'label' => $dayNames[$isoDay - 1] ?? $cursor->format('d'),
             ];
             $cursor->addDay();
         }
@@ -183,8 +229,9 @@ class StatisticController extends Controller
     private function getBucketKeyExpression($granularity, $column = 'created_at')
     {
         switch ($granularity) {
-            case 'hour':
-                return "DATE_FORMAT({$column}, '%Y-%m-%d %H')";
+            case 'week':
+                // Minggu ke-1..5 berdasarkan tanggal di bulan (1-7, 8-14, ...)
+                return "CEIL(DAY({$column}) / 7)";
             case 'month':
                 return "DATE_FORMAT({$column}, '%Y-%m')";
             default:
@@ -205,7 +252,7 @@ class StatisticController extends Controller
 
         $map = [];
         foreach ($rows as $row) {
-            $map[$row->bucket_key] = [
+            $map[(string) $row->bucket_key] = [
                 'pendapatan' => (float) $row->pendapatan,
                 'count' => (int) $row->total_count,
             ];
@@ -229,7 +276,8 @@ class StatisticController extends Controller
             ->get();
 
         foreach ($nonModalRows as $row) {
-            $map[$row->bucket_key] = ($map[$row->bucket_key] ?? 0) + (float) $row->total_amount;
+            $key = (string) $row->bucket_key;
+            $map[$key] = ($map[$key] ?? 0) + (float) $row->total_amount;
         }
 
         // Modal: bucket by transaksi.created_at so it aligns with pendapatan
@@ -246,7 +294,8 @@ class StatisticController extends Controller
             ->get();
 
         foreach ($modalRows as $row) {
-            $map[$row->bucket_key] = ($map[$row->bucket_key] ?? 0) + (float) $row->total_amount;
+            $key = (string) $row->bucket_key;
+            $map[$key] = ($map[$key] ?? 0) + (float) $row->total_amount;
         }
 
         return $map;
@@ -254,17 +303,19 @@ class StatisticController extends Controller
 
     private function aggregatePasienByBucket($startDate, $endDate, $granularity)
     {
+        // Pasien unik yang berkunjung (berdasarkan transaksi), termasuk pasien lama/berulang
         $bucketExpr = $this->getBucketKeyExpression($granularity, 'created_at');
 
-        $rows = Pasien::whereBetween('created_at', [$startDate, $endDate])
+        $rows = Tranksaksi::whereBetween('created_at', [$startDate, $endDate])
             ->whereNull('deleted_at')
-            ->selectRaw("{$bucketExpr} as bucket_key, COUNT(*) as total_count")
+            ->whereNotNull('pasien_id')
+            ->selectRaw("{$bucketExpr} as bucket_key, COUNT(DISTINCT pasien_id) as total_count")
             ->groupByRaw($bucketExpr)
             ->get();
 
         $map = [];
         foreach ($rows as $row) {
-            $map[$row->bucket_key] = (int) $row->total_count;
+            $map[(string) $row->bucket_key] = (int) $row->total_count;
         }
 
         return $map;
@@ -280,8 +331,8 @@ class StatisticController extends Controller
             $previous = $previousSeries[$i] ?? null;
 
             $label = $current['label'] ?? $previous['label'] ?? (string) ($i + 1);
-            if ($granularity === 'hour') {
-                $label = $current['label'] ?? $previous['label'] ?? sprintf('%02d:00', $i);
+            if ($granularity === 'week') {
+                $label = $current['label'] ?? $previous['label'] ?? ('Minggu ' . ($i + 1));
             }
 
             $comparison[] = [
@@ -401,10 +452,12 @@ class StatisticController extends Controller
             ];
         };
 
-        // Hitung jumlah pasien yang dibuat dalam periode
-        $pasienCount = Pasien::whereBetween('created_at', [$startDate, $endDate])
+        // Hitung pasien unik yang berkunjung dalam periode (dari transaksi), termasuk berulang
+        $pasienCount = Tranksaksi::whereBetween('created_at', [$startDate, $endDate])
             ->whereNull('deleted_at')
-            ->count();
+            ->whereNotNull('pasien_id')
+            ->distinct('pasien_id')
+            ->count('pasien_id');
 
         // Hitung fee distribution berdasarkan additional fee
         // Filter berdasarkan created_at transaksi

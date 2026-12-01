@@ -34,12 +34,14 @@ Route::middleware(['auth:sanctum', 'role:owner'])->group(function () {
     route::prefix('docter')->group(function () {
         Route::post('create', [DocterController::class, 'createDocter']);
         Route::get('get', [DocterController::class, 'getDocter']);
+        Route::get('{id}/pendapatan', [DocterController::class, 'getDocterPendapatan']);
         Route::put('update/{id}', [DocterController::class, 'updateDocter']);
         Route::delete('delete/{id}', [DocterController::class, 'softDeleteDocter']);
     });
     route::prefix('dantel')->group(function () {
         Route::post('create', [DantelController::class, 'createDantel']);
         Route::get('get', [DantelController::class, 'getDantel']);
+        Route::get('{id}/pendapatan', [DantelController::class, 'getDantelPendapatan']);
         Route::put('update/{id}', [DantelController::class, 'updateDantel']);
         Route::delete('delete/{id}', [DantelController::class, 'softDeleteDantel']);
     });
@@ -51,6 +53,7 @@ Route::middleware(['auth:sanctum', 'role:owner'])->group(function () {
     });
     route::prefix('pasien')->group(function () {
         Route::get('get', [PasienController::class, 'getPasienForOwner']);
+        Route::get('{id}/riwayat', [PasienController::class, 'getPasienRiwayat']);
         Route::put('update/{id}', [PasienController::class, 'updatePasien']);
     });
     route::prefix('transaksi')->group(function () {
